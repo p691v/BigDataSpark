@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16
+    container_name: bigdata-postgres
+    environment:
+      POSTGRES_DB: bigdata
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init/postgres:/docker-entrypoint-initdb.d:ro
+      - ./исходные данные:/data:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d bigdata"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    container_name: bigdata-clickhouse
+    environment:
+      CLICKHOUSE_DB: bigdata
+      CLICKHOUSE_USER: lab
+      CLICKHOUSE_PASSWORD: lab
+    ports:
+      - "8123:8123"
+      - "9000:9000"
+    volumes:
+      - clickhouse_data:/var/lib/clickhouse
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  spark:
+    image: apache/spark:3.5.1-python3
+    container_name: bigdata-spark
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    depends_on:
+      postgres:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+    environment:
+      POSTGRES_URL: jdbc:postgresql://postgres:5432/bigdata
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: lab
+      CLICKHOUSE_URL: jdbc:clickhouse://clickhouse:8123/bigdata
+      CLICKHOUSE_USER: lab
+      CLICKHOUSE_PASSWORD: lab
+    volumes:
+      - ./spark:/opt/bigdata/spark
+    command: ["/bin/bash", "-lc", "tail -f /dev/null"]
+
+volumes:
+  postgres_data:
+  clickhouse_data:

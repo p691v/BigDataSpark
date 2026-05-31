@@ -85,3 +85,121 @@
 7. Код Apache Spark трансформации данных из снежинки/звезды в отчеты в Neo4j.
 8. Код Apache Spark трансформации данных из снежинки/звезды в отчеты в MongoDB.
 9. Код Apache Spark трансформации данных из снежинки/звезды в отчеты в Valkey.
+
+## Реализация обязательной части
+
+В репозитории реализована обязательная часть лабораторной работы:
+
+- `docker-compose.yml` поднимает PostgreSQL, ClickHouse и Spark.
+- `init/postgres/01_schema.sql` создает исходную таблицу `mock_data`.
+- `init/postgres/02_load.sh` загружает все CSV из папки `исходные данные` в PostgreSQL.
+- `spark/jobs/etl_to_star.py` строит модель звезда в PostgreSQL.
+- `spark/jobs/reports_to_clickhouse.py` строит 6 отчетных таблиц в ClickHouse.
+
+### Модель данных в PostgreSQL
+
+Исходные CSV-файлы содержат повторяющиеся числовые идентификаторы, поэтому в модели звезда используются детерминированные hash-ключи измерений по бизнес-полям.
+
+Таблицы измерений:
+
+- `dim_customers`
+- `dim_sellers`
+- `dim_products`
+- `dim_stores`
+- `dim_suppliers`
+- `dim_dates`
+
+Таблица фактов:
+
+- `fact_sales`
+
+### Отчеты в ClickHouse
+
+Spark создает 6 обязательных таблиц-витрин:
+
+- `report_sales_by_products` - продажи по продуктам: топ продуктов, выручка по категориям, рейтинги и отзывы.
+- `report_sales_by_customers` - продажи по клиентам: топ клиентов, распределение по странам, средний чек.
+- `report_sales_by_time` - продажи по времени: месячные и годовые тренды, средний размер заказа.
+- `report_sales_by_stores` - продажи по магазинам: топ магазинов, география продаж, средний чек.
+- `report_sales_by_suppliers` - продажи по поставщикам: выручка, средняя цена товаров, страны поставщиков.
+- `report_product_quality` - качество продукции: лучшие/худшие рейтинги, корреляция рейтинга и продаж, самые обсуждаемые товары.
+
+## Как запустить
+
+Требования: Docker и Docker Compose.
+
+Подключение к PostgreSQL:
+
+- host: `localhost`
+- port: `5432`
+- database: `bigdata`
+- user/password: `lab` / `lab`
+
+1. Поднять инфраструктуру:
+
+```bash
+docker compose up -d
+```
+
+При первом запуске PostgreSQL автоматически загрузит все 10 CSV-файлов из папки `исходные данные`.
+
+Если стандартные порты заняты, можно переопределить их:
+
+```bash
+POSTGRES_PORT=15432 CLICKHOUSE_HTTP_PORT=18123 CLICKHOUSE_NATIVE_PORT=19000 docker compose up -d
+```
+
+2. Проверить загрузку исходных данных:
+
+```bash
+docker compose exec postgres psql -U lab -d bigdata -c "select count(*) from mock_data;"
+```
+
+Ожидаемый результат: `10000` строк.
+
+3. Запустить Spark job для построения звезды в PostgreSQL:
+
+```bash
+docker compose exec spark /opt/spark/bin/spark-submit \
+  --conf spark.jars.ivy=/tmp/.ivy2 \
+  --packages org.postgresql:postgresql:42.7.3,com.clickhouse:clickhouse-jdbc:0.6.0 \
+  /opt/bigdata/spark/jobs/etl_to_star.py
+```
+
+4. Запустить Spark job для построения отчетов в ClickHouse:
+
+```bash
+docker compose exec spark /opt/spark/bin/spark-submit \
+  --conf spark.jars.ivy=/tmp/.ivy2 \
+  --packages org.postgresql:postgresql:42.7.3,com.clickhouse:clickhouse-jdbc:0.6.0 \
+  /opt/bigdata/spark/jobs/reports_to_clickhouse.py
+```
+
+## Проверка результата
+
+Проверить таблицы модели звезда в PostgreSQL:
+
+```bash
+docker compose exec postgres psql -U lab -d bigdata -c "\dt"
+docker compose exec postgres psql -U lab -d bigdata -c "select count(*) from fact_sales;"
+```
+
+Проверить отчеты в ClickHouse:
+
+```bash
+docker compose exec clickhouse clickhouse-client \
+  --user lab \
+  --password lab \
+  --database bigdata \
+  --query "show tables"
+```
+
+Пример проверки одной витрины:
+
+```bash
+docker compose exec clickhouse clickhouse-client \
+  --user lab \
+  --password lab \
+  --database bigdata \
+  --query "select * from report_sales_by_products limit 10"
+```
